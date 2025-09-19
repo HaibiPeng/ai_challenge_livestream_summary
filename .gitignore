@@ -1,0 +1,5 @@
+analysis/transcription_results/*
+analysis/audio_segments/*
+analysis/downloads/*
+analysis/batch_transcription_result.json
+.DS_Store
