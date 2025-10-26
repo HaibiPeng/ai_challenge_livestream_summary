@@ -12,6 +12,7 @@ import json
 import re
 import time
 import signal
+import argparse
 from pathlib import Path
 
 class TSToMP4Converter:
@@ -226,8 +227,15 @@ class TSToMP4Converter:
             print(f"❌ 转换失败，返回码: {return_code}")
             return False
     
-    def convert_ts_to_mp4(self, input_path, output_path=None, target_size_mb=500):
-        """主转换函数"""
+    def convert_ts_to_mp4(self, input_path, output_path=None, target_size_mb=None, keep_original_quality=False):
+        """主转换函数
+        
+        Args:
+            input_path: 输入文件路径
+            output_path: 输出文件路径（可选）
+            target_size_mb: 目标文件大小（MB），如果为None且keep_original_quality为False，则默认500MB
+            keep_original_quality: 是否保持原视频清晰度（忽略target_size_mb）
+        """
         input_path = Path(input_path)
         
         if not input_path.exists():
@@ -244,7 +252,14 @@ class TSToMP4Converter:
         print("=" * 60)
         print(f"📁 输入文件: {input_path}")
         print(f"📁 输出文件: {output_path}")
-        print(f"🎯 目标大小: {target_size_mb}MB")
+        
+        if keep_original_quality:
+            print(f"🎯 转换模式: 保持原视频清晰度")
+        else:
+            if target_size_mb is None:
+                target_size_mb = 500
+            print(f"🎯 目标大小: {target_size_mb}MB")
+        
         print("=" * 60)
         
         # 获取视频信息
@@ -266,20 +281,30 @@ class TSToMP4Converter:
         print(f"💾 当前大小: {current_size_mb:.1f}MB")
         print(f"📊 当前码率: {current_bitrate_kbps:.0f}kbps")
         
-        # 计算目标码率 - 根据文件大小调整音频码率
-        audio_bitrate = 96 if target_size_mb <= 150 else 128  # 小文件使用96kbps音频码率
-        target_video_bitrate = self.calculate_target_bitrate(duration, target_size_mb, audio_bitrate)
-        print(f"🎯 计算目标视频码率: {target_video_bitrate}kbps")
-        
-        # 获取最优分辨率
-        optimal_width, optimal_height = self.get_optimal_resolution(width, height, target_video_bitrate)
-        if optimal_width != width or optimal_height != height:
-            print(f"📐 调整分辨率: {width}x{height} → {optimal_width}x{optimal_height}")
-            print(f"💡 原因: 码率较低，降低分辨率以保证质量")
-        
-        # 显示压缩预估
-        compression_ratio = target_size_mb / current_size_mb if current_size_mb > 0 else 1
-        print(f"📉 预计压缩比: {compression_ratio:.2f} ({current_size_mb:.1f}MB → {target_size_mb}MB)")
+        if keep_original_quality:
+            # 保持原视频清晰度模式
+            target_video_bitrate = max(int(current_bitrate_kbps * 0.9), 1000)  # 保持90%的原码率，最低1000kbps
+            audio_bitrate = min(video_info['audio_bitrate'] // 1000, 192) if video_info['audio_bitrate'] > 0 else 128
+            optimal_width, optimal_height = width, height
+            print(f"🎯 保持原清晰度模式:")
+            print(f"📊 目标视频码率: {target_video_bitrate}kbps (原码率的90%)")
+            print(f"🎵 音频码率: {audio_bitrate}kbps")
+            print(f"📐 分辨率: {width}x{height} (保持不变)")
+        else:
+            # 目标大小模式
+            audio_bitrate = 96 if target_size_mb <= 150 else 128  # 小文件使用96kbps音频码率
+            target_video_bitrate = self.calculate_target_bitrate(duration, target_size_mb, audio_bitrate)
+            print(f"🎯 计算目标视频码率: {target_video_bitrate}kbps")
+            
+            # 获取最优分辨率
+            optimal_width, optimal_height = self.get_optimal_resolution(width, height, target_video_bitrate)
+            if optimal_width != width or optimal_height != height:
+                print(f"📐 调整分辨率: {width}x{height} → {optimal_width}x{optimal_height}")
+                print(f"💡 原因: 码率较低，降低分辨率以保证质量")
+            
+            # 显示压缩预估
+            compression_ratio = target_size_mb / current_size_mb if current_size_mb > 0 else 1
+            print(f"📉 预计压缩比: {compression_ratio:.2f} ({current_size_mb:.1f}MB → {target_size_mb}MB)")
         
         print("=" * 60)
         
@@ -300,11 +325,14 @@ class TSToMP4Converter:
                 actual_compression = (1 - output_size_mb/current_size_mb) * 100
                 print(f"📉 实际压缩率: {actual_compression:.1f}%")
             
-            if output_size_mb <= target_size_mb:
-                print(f"🎯 ✅ 文件大小符合要求 ({output_size_mb:.1f}MB ≤ {target_size_mb}MB)")
+            if not keep_original_quality:
+                if output_size_mb <= target_size_mb:
+                    print(f"🎯 ✅ 文件大小符合要求 ({output_size_mb:.1f}MB ≤ {target_size_mb}MB)")
+                else:
+                    print(f"⚠️  文件大小超出目标 ({output_size_mb:.1f}MB > {target_size_mb}MB)")
+                    print("💡 建议: 可以尝试更低的目标大小重新转换")
             else:
-                print(f"⚠️  文件大小超出目标 ({output_size_mb:.1f}MB > {target_size_mb}MB)")
-                print("💡 建议: 可以尝试更低的目标大小重新转换")
+                print(f"✅ 保持原清晰度转换完成")
             
             print(f"🎉 转换成功! 可以使用任何视频播放器播放MP4文件")
             return True
@@ -312,14 +340,58 @@ class TSToMP4Converter:
             print("❌ 转换失败")
             return False
 
+def convert_video(input_path, output_path=None, target_size_mb=None, keep_original_quality=False):
+    """
+    便捷的转换函数，供其他脚本调用
+    
+    Args:
+        input_path: 输入文件路径
+        output_path: 输出文件路径（可选）
+        target_size_mb: 目标文件大小（MB），如果为None且keep_original_quality为False，则默认500MB
+        keep_original_quality: 是否保持原视频清晰度
+    
+    Returns:
+        bool: 转换是否成功
+    """
+    converter = TSToMP4Converter()
+    return converter.convert_ts_to_mp4(
+        input_path=input_path,
+        output_path=output_path,
+        target_size_mb=target_size_mb,
+        keep_original_quality=keep_original_quality
+    )
+
 def main():
-    # 指定的输入文件
-    input_file = "downloads/AI安全全球挑战赛-完整版-BCO-0917_LD.ts"
-    target_size = 100  # 目标大小100MB
+    parser = argparse.ArgumentParser(
+        description="TS转MP4转换器 - 支持指定目标大小或保持原清晰度",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+使用示例:
+  # 转换为指定大小（默认500MB）
+  python convert_ts_to_mp4.py input.ts
+  
+  # 转换为100MB
+  python convert_ts_to_mp4.py input.ts -s 100
+  
+  # 保持原视频清晰度
+  python convert_ts_to_mp4.py input.ts --keep-quality
+  
+  # 指定输出文件名
+  python convert_ts_to_mp4.py input.ts -o output.mp4 -s 200
+        """
+    )
+    
+    parser.add_argument('input', help='输入TS文件路径')
+    parser.add_argument('-o', '--output', help='输出MP4文件路径（可选）')
+    parser.add_argument('-s', '--size', type=int, help='目标文件大小（MB），默认500MB')
+    parser.add_argument('--keep-quality', action='store_true', 
+                       help='保持原视频清晰度（忽略--size参数）')
+    
+    args = parser.parse_args()
     
     # 检查输入文件是否存在
-    if not os.path.exists(input_file):
-        print(f"❌ 输入文件不存在: {input_file}")
+    if not os.path.exists(args.input):
+        print(f"❌ 输入文件不存在: {args.input}")
         print("请确保文件路径正确")
         sys.exit(1)
     
@@ -327,17 +399,21 @@ def main():
     converter = TSToMP4Converter()
     
     # 生成输出文件名
-    input_path = Path(input_file)
-    output_file = input_path.stem + "_100MB.mp4"
+    input_path = Path(args.input)
+    if args.output:
+        output_file = args.output
+    else:
+        output_file = input_path.stem + ".mp4"
     
     print(f"🚀 开始转换任务")
     print(f"📂 工作目录: {os.getcwd()}")
     
     # 执行转换
     success = converter.convert_ts_to_mp4(
-        input_path=input_file,
+        input_path=args.input,
         output_path=output_file,
-        target_size_mb=target_size
+        target_size_mb=args.size,
+        keep_original_quality=args.keep_quality
     )
     
     if success:

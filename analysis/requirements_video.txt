@@ -1,0 +1,6 @@
+# 视频分析脚本依赖包
+dashscope>=1.14.0
+opencv-python>=4.8.0
+requests>=2.31.0
+Pillow>=10.0.0
+numpy>=1.24.0

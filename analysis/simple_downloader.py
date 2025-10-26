@@ -137,17 +137,17 @@ class SimpleM3U8Downloader:
 def main():
     # 视频URL数据
     video_urls = {
-        'LD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-fae64f9cbcd7fdc0c6d62915b1929aee-ld.m3u8',
-        'SD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-ce9b8f5d939146554a5b8f74f9c1cfd4-sd.m3u8',
-        'HD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-8bc6968f9d76b0eaa3dff82a4c90d7c4-hd.m3u8',
-        'OD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-52f860c537bd4fc3ea69ea8e686f9f51-od-S00000001-100000.m3u8'
+        # 'LD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-fae64f9cbcd7fdc0c6d62915b1929aee-ld.m3u8',
+        # 'SD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-ce9b8f5d939146554a5b8f74f9c1cfd4-sd.m3u8',
+        # 'HD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/4071639f937071f0bfcc4531958c0102/06c983129c2d4a28b41672b165a5bab8-8bc6968f9d76b0eaa3dff82a4c90d7c4-hd.m3u8',
+        'OD': 'https://vod-yq-aliyun.taobao.com/vod-7651a3/00c182519abf71f0804b4531959c0102/691923991a0a473fa9cc2c59cff58126-e4a2127428eb4c82a280b9f963677e20-od-S00000001-100000.m3u8'
     }
     
     video_info = {
-        'LD': '540p (650MB)',
-        'SD': '720p (1GB)', 
-        'HD': '1080p (2GB)',
-        'OD': '1080p原画 (2.7GB)'
+        # 'LD': '540p (650MB)',
+        # 'SD': '720p (1GB)', 
+        # 'HD': '1080p (2GB)',
+        'OD': '1080p原画'
     }
     
     print("可用质量:")
@@ -157,9 +157,9 @@ def main():
     
     # 选择质量
     while True:
-        quality = input("请选择质量 (LD/SD/HD/OD) [默认HD]: ").upper().strip()
+        quality = input("请选择质量 (LD/SD/HD/OD) [默认OD]: ").upper().strip()
         if not quality:
-            quality = 'HD'
+            quality = 'OD'
         if quality in video_urls:
             break
         print("无效选择，请重新输入")
@@ -181,7 +181,7 @@ def main():
     downloader = SimpleM3U8Downloader()
     
     url = video_urls[quality]
-    output_name = f"AI安全全球挑战赛-完整版-BCO-0917_{quality}"
+    output_name = f"企业级安全合规"
     
     print(f"\n开始下载 {quality} 质量视频...")
     print(f"预计大小: {video_info[quality]}")

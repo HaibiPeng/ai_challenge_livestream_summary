@@ -175,7 +175,7 @@ def main():
     
     # 从CSV文件读取音频URL
     print("📂 正在从CSV文件读取音频URL...")
-    audio_urls = load_audio_urls_from_csv("export_urls.csv")
+    audio_urls = load_audio_urls_from_csv("export_urls_audio.csv")
     
     # 检查是否有音频文件需要处理
     if not audio_urls:

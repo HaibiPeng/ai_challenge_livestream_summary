@@ -2,7 +2,17 @@
 # -*- coding: utf-8 -*-
 """
 FFmpeg 音频提取脚本
-从TS视频文件中提取音频并保存为MP3格式
+从视频文件中提取音频并保存为MP3格式
+
+使用方法:
+    python3 extract_audio.py input.ts                           # 提取音频到 input_audio.mp3
+    python3 extract_audio.py input.ts -o output.mp3             # 指定输出文件名
+    python3 extract_audio.py input.ts -q high                   # 使用高质量设置
+    python3 extract_audio.py input.ts -o output.mp3 -q medium   # 指定输出文件和质量
+    python3 extract_audio.py --show-qualities                   # 显示所有音频质量选项
+
+支持的视频格式: TS, MP4, AVI, MKV, MOV, WMV, FLV 等
+输出格式: MP3 (最通用的音频格式)
 """
 
 import os
@@ -12,6 +22,7 @@ import json
 import re
 import time
 import signal
+import argparse
 from pathlib import Path
 
 class AudioExtractor:
@@ -290,8 +301,60 @@ def show_quality_options():
     print("=" * 50)
 
 def main():
-    # 指定的输入文件
-    input_file = "downloads/AI安全全球挑战赛-完整版-BCO-0917_LD.ts"
+    # 创建命令行参数解析器
+    parser = argparse.ArgumentParser(
+        description='FFmpeg 音频提取脚本 - 从视频文件中提取音频并保存为MP3格式',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='''
+使用示例:
+  %(prog)s input.ts                           # 提取音频到 input_audio.mp3
+  %(prog)s input.ts -o output.mp3             # 指定输出文件名
+  %(prog)s input.ts -q high                   # 使用高质量设置
+  %(prog)s input.ts -o output.mp3 -q medium   # 指定输出文件和质量
+
+音频质量选项:
+  high     - 高质量 (320kbps, 44.1kHz)
+  medium   - 中等质量 (192kbps, 44.1kHz)
+  standard - 标准质量 (128kbps, 44.1kHz) [默认]
+  low      - 低质量 (96kbps, 22.05kHz)
+        '''
+    )
+    
+    # 添加命令行参数
+    parser.add_argument(
+        'input_file',
+        help='输入视频文件路径 (支持TS、MP4、AVI等格式)'
+    )
+    
+    parser.add_argument(
+        '-o', '--output',
+        dest='output_file',
+        help='输出音频文件路径 (默认: 输入文件名_audio.mp3)'
+    )
+    
+    parser.add_argument(
+        '-q', '--quality',
+        choices=['high', 'medium', 'standard', 'low'],
+        default='standard',
+        help='音频质量 (默认: standard)'
+    )
+    
+    parser.add_argument(
+        '--show-qualities',
+        action='store_true',
+        help='显示所有可用的音频质量选项并退出'
+    )
+    
+    # 解析命令行参数
+    args = parser.parse_args()
+    
+    # 如果只是显示质量选项
+    if args.show_qualities:
+        show_quality_options()
+        return
+    
+    # 获取输入文件路径
+    input_file = args.input_file
     
     # 检查输入文件是否存在
     if not os.path.exists(input_file):
@@ -299,11 +362,15 @@ def main():
         print("请确保文件路径正确")
         sys.exit(1)
     
-    # 显示质量选项
-    show_quality_options()
+    # 设置输出文件路径
+    if args.output_file:
+        output_file = args.output_file
+    else:
+        input_path = Path(input_file)
+        output_file = input_path.stem + "_audio.mp3"
     
-    # 默认使用标准质量
-    quality = 'standard'
+    # 获取音频质量
+    quality = args.quality
     
     print(f"🚀 开始音频提取任务")
     print(f"📂 工作目录: {os.getcwd()}")
@@ -311,10 +378,6 @@ def main():
     
     # 创建提取器实例
     extractor = AudioExtractor()
-    
-    # 生成输出文件名
-    input_path = Path(input_file)
-    output_file = input_path.stem + "_audio.mp3"
     
     # 执行提取
     success = extractor.extract_audio(
