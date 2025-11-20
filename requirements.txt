@@ -1,0 +1,11 @@
+# Core dependencies
+requests>=2.25.1
+
+# AI model SDK
+dashscope>=1.14.0
+
+# OSS SDK
+oss2>=2.18.0
+
+# Env management
+python-dotenv>=1.0.0

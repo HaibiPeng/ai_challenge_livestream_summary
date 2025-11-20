@@ -13,13 +13,16 @@ import os
 import re
 import time
 import csv
+import argparse
 from datetime import datetime
-from typing import Dict, List, Any, Tuple
+from typing import Dict, List, Any, Tuple, Optional
 from pathlib import Path
 from urllib.parse import urlparse
+import subprocess
+from dotenv import load_dotenv
 
 class QwenVideoAnalyzer:
-    def __init__(self, api_key: str = None, fps: float = 2.0):
+    def __init__(self, api_key: Optional[str] = None, fps: float = 2.0):
         """
         初始化阿里云Qwen3-VL视频分析器
         
@@ -27,6 +30,7 @@ class QwenVideoAnalyzer:
             api_key: 阿里云API密钥，如果不提供则从环境变量DASHSCOPE_API_KEY获取
             fps: 视频抽帧频率，表示每隔1/fps秒抽取一帧，范围(0.1, 10)，默认2.0
         """
+        self._load_env()
         if api_key:
             dashscope.api_key = api_key
         elif os.getenv('DASHSCOPE_API_KEY'):
@@ -38,7 +42,7 @@ class QwenVideoAnalyzer:
         self.model = "qwen3-vl-plus"
         self.fps = max(0.1, min(10.0, fps))  # 限制fps范围
         
-    def analyze_video_content(self, video_url: str, max_retries: int = 3) -> Dict[str, Any]:
+    def analyze_video_content(self, video_url: str, max_retries: int = 3, download_first: bool = True, output_dir: str = "video_analysis_results") -> Dict[str, Any]:
         """
         分析单个视频的内容
         
@@ -183,12 +187,16 @@ class QwenVideoAnalyzer:
 - 如果画面质量差或无PPT内容，请在相应字段中详细说明
 - 按时间顺序组织内容，便于后续拼接和分析"""
 
-                # 构建消息
+                source = video_url
+                if download_first:
+                    local_path = self._download_video(source)
+                    if local_path and os.path.exists(local_path):
+                        source = local_path
                 messages = [
                     {
                         "role": "user",
                         "content": [
-                            {"video": video_url, "fps": self.fps},
+                            {"video": source, "fps": self.fps},
                             {"text": prompt}
                         ]
                     }
@@ -199,119 +207,42 @@ class QwenVideoAnalyzer:
                     api_key=os.getenv('DASHSCOPE_API_KEY'),
                     model=self.model,
                     messages=messages,
-                    stream=True,
+                    stream=False,
                     enable_thinking=True,
-                    thinking_budget=30,  # 减少思考预算
+                    thinking_budget=30,
                     top_p=0.8,
                     temperature=0.1
                 )
                 
-                # 处理流式响应
-                reasoning_content = ""
-                answer_content = ""
-                is_answering = False
-                
                 try:
-                    print("🔄 开始接收流式响应...")
-                    
-                    for chunk in response:
-                        # 如果思考过程与回复皆为空，则忽略
-                        message = chunk.output.choices[0].message
-                        reasoning_content_chunk = message.get("reasoning_content", None)
-                        if (chunk.output.choices[0].message.content == [] and 
-                            reasoning_content_chunk == ""):
-                            pass
+                    print("📝 接收分析结果...")
+                    if hasattr(response, 'output') and response.output and getattr(response.output, 'choices', None):
+                        msg = response.output.choices[0].message
+                        if msg and msg.get('content') and len(msg['content']) > 0:
+                            result_text = msg['content'][0].get('text', '')
                         else:
-                            # 如果当前为思考过程（我们忽略思考过程，不打印也不保存）
-                            if reasoning_content_chunk != None and chunk.output.choices[0].message.content == []:
-                                reasoning_content += chunk.output.choices[0].message.reasoning_content
-                            # 如果当前为回复
-                            elif chunk.output.choices[0].message.content != []:
-                                if not is_answering:
-                                    print("\n📝 开始接收分析结果...")
-                                    is_answering = True
-                                content_text = chunk.output.choices[0].message.content[0]["text"]
-                                print(content_text, end="", flush=True)
-                                answer_content += content_text
-                    
-                    print()  # 换行
-                    result_text = answer_content  # 只保存回复内容，不保存思考过程
-                    
-                except Exception as stream_error:
-                    # 检查是否是网络连接错误
-                    error_str = str(stream_error)
-                    if "Connection broken" in error_str or "IncompleteRead" in error_str:
-                        if attempt < max_retries - 1:
-                            print(f"\n⚠️  网络连接中断，将在3秒后重试... (尝试 {attempt + 1}/{max_retries})")
-                            time.sleep(3)
-                            continue  # 重试
-                        else:
-                            print(f"\n❌ 网络连接多次失败，已达到最大重试次数")
-                            raise stream_error
+                            result_text = json.dumps(response.to_dict() if hasattr(response, 'to_dict') else {}, ensure_ascii=False)
                     else:
-                        print(f"\n❌ 流式响应处理错误: {stream_error}")
-                        result_text = "流式响应处理失败"
-                
-                # 尝试解析JSON结果
-                json_parse_success = True
-                try:
-                    result_json = json.loads(result_text)
-                    print(f"✅ JSON解析成功")
-                except json.JSONDecodeError as e:
-                    print(f"⚠️  JSON解析失败: {e}")
-                    print(f"📝 原始响应内容: {result_text[:500]}...")
-                    json_parse_success = False
-                    # 如果不是标准JSON，创建一个包含原始文本的结构
-                    result_json = {
-                        "video_summary": {
-                            "main_topics": ["JSON解析失败"],
-                            "speaker_count": 0,
-                            "ppt_pages_detected": 0
-                        },
-                        "timeline_analysis": [],
-                        "content_summary": {
-                            "speakers": {},
-                            "chapters": {}
-                        },
-                        "extraction_quality": {
-                            "overall_clarity": 0.0,
-                            "content_completeness": 0.0,
-                            "has_readable_content": False,
-                            "confidence_score": 0.0
-                        },
-                        "raw_response": result_text,
-                        "parse_error": str(e)
-                    }
-                
-                # 添加元数据
-                result_json["metadata"] = {
+                        result_text = json.dumps(response if isinstance(response, dict) else {}, ensure_ascii=False)
+                except Exception as e:
+                    print(f"❌ 响应解析异常: {e}")
+                    result_text = "流式响应处理失败"
+
+                os.makedirs(output_dir, exist_ok=True)
+                video_name = self._get_video_name_from_url(video_url)
+                text_file = os.path.join(output_dir, f"{video_name}_raw_response.txt")
+                with open(text_file, 'w', encoding='utf-8') as f:
+                    f.write(result_text)
+
+                print(f"✅ 视频分析完成并已保存原始文本，耗时: {time.time() - start_time:.2f}秒")
+                return {
                     "video_url": video_url,
-                    "model_used": self.model,
-                    "fps_setting": self.fps,
+                    "success": True,
+                    "raw_response_text": result_text,
+                    "result_file": text_file,
                     "analysis_time": datetime.now().isoformat(),
-                    "processing_duration": time.time() - start_time,
-                    "json_parse_success": json_parse_success
+                    "processing_duration": time.time() - start_time
                 }
-                
-                if json_parse_success:
-                    print(f"✅ 视频分析完成，耗时: {time.time() - start_time:.2f}秒")
-                    return {
-                        "video_url": video_url,
-                        "success": True,
-                        "result": result_json,
-                        "analysis_time": datetime.now().isoformat(),
-                        "processing_duration": time.time() - start_time
-                    }
-                else:
-                    print(f"⚠️  视频分析完成但JSON解析失败，耗时: {time.time() - start_time:.2f}秒")
-                    return {
-                        "video_url": video_url,
-                        "success": False,
-                        "error": "JSON解析失败，但模型返回了响应",
-                        "result": result_json,
-                        "analysis_time": datetime.now().isoformat(),
-                        "processing_duration": time.time() - start_time
-                    }
                 
             except Exception as e:
                 error_str = str(e)
@@ -328,7 +259,37 @@ class QwenVideoAnalyzer:
                     return self._create_error_result(video_url, str(e), time.time() - start_time if 'start_time' in locals() else 0)
         
         # 如果所有重试都失败了
-        return self._create_error_result(video_url, "所有重试尝试都失败", 0)
+                return self._create_error_result(video_url, "所有重试尝试都失败", 0)
+
+    def _load_env(self, env_path: str = ".env"):
+        try:
+            load_dotenv(dotenv_path=env_path)
+        except Exception:
+            pass
+
+    def _download_video(self, video_url: str, output_dir: str = "downloads") -> Optional[str]:
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            name = self._get_video_name_from_url(video_url)
+            out = os.path.join(output_dir, f"{name}.mp4")
+            cmd = [
+                "ffmpeg", "-i", video_url,
+                "-c", "copy",
+                "-bsf:a", "aac_adtstoasc",
+                "-movflags", "+faststart",
+                "-y", out
+            ]
+            print(f"⬇️ 正在下载视频到本地: {out}")
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-rw_timeout", "15000000",
+                "-i", video_url, "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", "-y", out
+            ]
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=900)
+            print(f"✅ 下载完成: {out}")
+            return out
+        except Exception:
+            print(f"⚠️ 下载失败，使用原始地址: {video_url}")
+            return None
     
     def _create_error_result(self, video_url: str, error_msg: str, duration: float) -> Dict[str, Any]:
         """创建错误结果结构"""
@@ -364,7 +325,7 @@ class QwenVideoAnalyzer:
             }
         }
     
-    def batch_analyze_videos(self, video_urls: List[str], output_dir: str = "analysis_results") -> Dict[str, Any]:
+    def batch_analyze_videos(self, video_urls: List[str], output_dir: str = "video_analysis_results") -> Dict[str, Any]:
         """
         批量分析多个视频
         
@@ -388,81 +349,38 @@ class QwenVideoAnalyzer:
         for i, video_url in enumerate(video_urls):
             print(f"\n📹 处理视频 {i+1}/{len(video_urls)}: {video_url}")
             
-            # 分析单个视频
-            result = self.analyze_video_content(video_url)
+            # 分析单个视频（远程URL优先，避免本地下载阻塞）
+            result = self.analyze_video_content(video_url, download_first=False, output_dir=output_dir)
             results.append(result)
             
             # 保存单个视频的分析结果
             video_name = self._get_video_name_from_url(video_url)
-            
             if result["success"]:
                 successful_count += 1
-                
-                # 保存JSON格式的分析结果
-                result_file = os.path.join(output_dir, f"{video_name}_analysis.json")
-                
-                with open(result_file, 'w', encoding='utf-8') as f:
-                    json.dump(result, f, ensure_ascii=False, indent=2)
-                
-                print(f"💾 结果已保存到: {result_file}")
+                print(f"💾 原始响应已保存到: {result.get('result_file')}")
             else:
                 failed_count += 1
-                
-                # 检查是否是JSON解析失败但有原始响应内容
-                if "JSON解析失败" in result.get('error', '') and result.get('result', {}).get('raw_response'):
-                    # 保存原始文本响应
-                    raw_response = result['result']['raw_response']
-                    text_file = os.path.join(output_dir, f"{video_name}_raw_response.txt")
-                    
-                    with open(text_file, 'w', encoding='utf-8') as f:
-                        f.write(f"视频URL: {video_url}\n")
-                        f.write(f"分析时间: {result.get('analysis_time', 'N/A')}\n")
-                        f.write(f"处理时长: {result.get('processing_duration', 0):.2f}秒\n")
-                        f.write(f"错误信息: {result.get('error', 'N/A')}\n")
-                        f.write("=" * 50 + "\n")
-                        f.write("原始模型响应内容:\n")
-                        f.write("=" * 50 + "\n")
-                        f.write(raw_response)
-                    
-                    # 同时保存包含错误信息的JSON结构
-                    result_file = os.path.join(output_dir, f"{video_name}_analysis_failed.json")
-                    with open(result_file, 'w', encoding='utf-8') as f:
-                        json.dump(result, f, ensure_ascii=False, indent=2)
-                    
-                    print(f"⚠️  JSON解析失败，原始响应已保存到: {text_file}")
-                    print(f"💾 错误信息已保存到: {result_file}")
-                else:
-                    # 其他类型的错误，只保存错误信息
-                    result_file = os.path.join(output_dir, f"{video_name}_analysis_failed.json")
-                    with open(result_file, 'w', encoding='utf-8') as f:
-                        json.dump(result, f, ensure_ascii=False, indent=2)
-                    
-                    print(f"❌ 视频分析失败: {result.get('error', '未知错误')}")
-                    print(f"💾 错误信息已保存到: {result_file}")
+                print(f"❌ 视频分析失败: {result.get('error', '未知错误')}")
             
             # 添加延迟避免API限流
             if i < len(video_urls) - 1:  # 最后一个视频不需要延迟
                 time.sleep(2)
         
-        # 生成汇总报告
-        summary_report = self._generate_batch_summary(results, start_time)
-        
-        # 保存汇总报告
-        summary_file = os.path.join(output_dir, "batch_analysis_summary.json")
-        with open(summary_file, 'w', encoding='utf-8') as f:
-            json.dump(summary_report, f, ensure_ascii=False, indent=2)
-        
-        # 生成CSV报告
         csv_file = os.path.join(output_dir, "batch_analysis_report.csv")
         self._generate_csv_report(results, csv_file)
-        
         print(f"\n🎉 批量分析完成!")
         print(f"📊 成功: {successful_count}, 失败: {failed_count}")
         print(f"📁 结果保存在: {output_dir}")
-        print(f"📋 汇总报告: {summary_file}")
         print(f"📈 CSV报告: {csv_file}")
-        
-        return summary_report
+        return {
+            "batch_summary": {
+                "total_videos": len(results),
+                "successful_analyses": successful_count,
+                "failed_analyses": failed_count,
+                "total_processing_time": time.time() - start_time
+            },
+            "detailed_results": results
+        }
     
     def _get_video_name_from_url(self, video_url: str) -> str:
         """从视频URL提取文件名"""
@@ -483,52 +401,16 @@ class QwenVideoAnalyzer:
             return f"video_{int(time.time())}"
     
     def _generate_batch_summary(self, results: List[Dict[str, Any]], start_time: float) -> Dict[str, Any]:
-        """生成批量分析汇总报告"""
         successful_results = [r for r in results if r["success"]]
         failed_results = [r for r in results if not r["success"]]
-        
-        # 统计信息
-        total_speakers = set()
-        total_chapters = set()
-        total_topics = set()
-        
-        for result in successful_results:
-            content_summary = result.get("result", {}).get("content_summary", {})
-            speakers = content_summary.get("speakers", {})
-            chapters = content_summary.get("chapters", {})
-            
-            total_speakers.update(speakers.keys())
-            total_chapters.update(chapters.keys())
-            
-            # 收集主题
-            for speaker_info in speakers.values():
-                total_topics.update(speaker_info.get("main_topics", []))
-        
         return {
             "batch_summary": {
                 "total_videos": len(results),
                 "successful_analyses": len(successful_results),
                 "failed_analyses": len(failed_results),
-                "success_rate": len(successful_results) / len(results) if results else 0,
-                "total_processing_time": time.time() - start_time,
-                "average_processing_time": sum(r.get("processing_duration", 0) for r in results) / len(results) if results else 0
-            },
-            "content_statistics": {
-                "unique_speakers": len(total_speakers),
-                "unique_chapters": len(total_chapters),
-                "unique_topics": len(total_topics),
-                "speakers_list": list(total_speakers),
-                "chapters_list": list(total_chapters),
-                "topics_list": list(total_topics)
+                "total_processing_time": time.time() - start_time
             },
             "detailed_results": results,
-            "failed_videos": [
-                {
-                    "video_url": r["video_url"],
-                    "error": r.get("error", "未知错误")
-                }
-                for r in failed_results
-            ],
             "analysis_metadata": {
                 "model_used": self.model,
                 "fps_setting": self.fps,
@@ -537,14 +419,12 @@ class QwenVideoAnalyzer:
         }
     
     def _generate_csv_report(self, results: List[Dict[str, Any]], csv_file: str):
-        """生成CSV格式的分析报告"""
         with open(csv_file, 'w', newline='', encoding='utf-8') as f:
             writer = csv.writer(f)
             
             # 写入表头
             writer.writerow([
-                "视频URL", "分析状态", "处理时长(秒)", "演讲者数量", "检测到的PPT页数",
-                "主要话题", "章节数量", "内容完整度", "置信度", "错误信息"
+                "视频URL", "分析状态", "处理时长(秒)", "原始响应文件", "错误信息"
             ])
             
             # 写入数据
@@ -552,33 +432,9 @@ class QwenVideoAnalyzer:
                 video_url = result["video_url"]
                 success = "成功" if result["success"] else "失败"
                 duration = result.get("processing_duration", 0)
-                
-                if result["success"]:
-                    result_data = result.get("result", {})
-                    video_summary = result_data.get("video_summary", {})
-                    content_summary = result_data.get("content_summary", {})
-                    extraction_quality = result_data.get("extraction_quality", {})
-                    
-                    speaker_count = video_summary.get("speaker_count", 0)
-                    ppt_pages = video_summary.get("ppt_pages_detected", 0)
-                    main_topics = "; ".join(video_summary.get("main_topics", []))
-                    chapter_count = len(content_summary.get("chapters", {}))
-                    completeness = extraction_quality.get("content_completeness", 0)
-                    confidence = extraction_quality.get("confidence_score", 0)
-                    error_msg = ""
-                else:
-                    speaker_count = 0
-                    ppt_pages = 0
-                    main_topics = ""
-                    chapter_count = 0
-                    completeness = 0
-                    confidence = 0
-                    error_msg = result.get("error", "")
-                
-                writer.writerow([
-                    video_url, success, f"{duration:.2f}", speaker_count, ppt_pages,
-                    main_topics, chapter_count, f"{completeness:.2f}", f"{confidence:.2f}", error_msg
-                ])
+                result_file = result.get("result_file", "")
+                error_msg = result.get("error", "")
+                writer.writerow([video_url, success, f"{duration:.2f}", result_file, error_msg])
 
 def load_video_urls_from_csv(csv_file_path: str = "export_urls.csv") -> List[str]:
     """
@@ -614,17 +470,62 @@ def load_video_urls_from_csv(csv_file_path: str = "export_urls.csv") -> List[str
         return []
 
 def main():
-    """主函数 - 批量处理视频文件"""
+    """主函数 - 批量分析视频文件"""
+    # 解析命令行参数
+    parser = argparse.ArgumentParser(description='阿里云通义千问Qwen3-VL模型批量视频分析脚本')
+    parser.add_argument('--csv_file', '-c',
+                       default='csv_files/export_urls_video.csv',
+                       help='视频URL的CSV文件路径 (默认: csv_files/export_urls_video.csv)')
+    parser.add_argument('--output_dir', '-o',
+                       default='video_analysis_results',
+                       help='分析结果输出目录 (默认: video_analysis_results)')
+    parser.add_argument('--fps', '-f',
+                       type=float,
+                       default=2.0,
+                       help='视频抽帧频率，范围(0.1, 10.0) (默认: 2.0)')
+    parser.add_argument('--project_dir', '-p',
+                       default='.',
+                       help='项目根目录路径 (默认: 当前目录)')
+    
+    args = parser.parse_args()
+    
+    # 处理路径 - 支持相对路径和绝对路径
+    project_dir = Path(args.project_dir).resolve()
+    
+    # 如果CSV文件路径是相对路径，则相对于项目目录
+    if not Path(args.csv_file).is_absolute():
+        csv_file_path = project_dir / args.csv_file
+    else:
+        csv_file_path = Path(args.csv_file)
+    
+    # 如果输出目录是相对路径，则相对于项目目录
+    if not Path(args.output_dir).is_absolute():
+        output_dir = project_dir / args.output_dir
+    else:
+        output_dir = Path(args.output_dir)
+    
+    print(f"📁 项目目录: {project_dir}")
+    print(f"📂 CSV文件: {csv_file_path}")
+    print(f"📤 输出目录: {output_dir}")
+    print(f"🎬 FPS: {args.fps}")
+    print()
+    
     # 配置API密钥
+    try:
+        load_dotenv()
+    except Exception:
+        pass
     api_key = os.getenv('DASHSCOPE_API_KEY')
     if not api_key:
         print("❌ 错误: 请设置环境变量 DASHSCOPE_API_KEY")
         print("💡 提示: export DASHSCOPE_API_KEY='your_api_key_here'")
         return
     
+    dashscope.api_key = api_key
+    
     # 从CSV文件读取视频URL
     print("📂 正在从CSV文件读取视频URL...")
-    video_urls = load_video_urls_from_csv("export_urls.csv")
+    video_urls = load_video_urls_from_csv(str(csv_file_path))
     
     # 检查是否有视频文件需要处理
     if not video_urls:
@@ -640,15 +541,16 @@ def main():
         print("🎯 阿里云Qwen3-VL模型批量视频分析")
         print("=" * 60)
         print(f"📂 待处理视频数量: {len(video_urls)}")
+        print(f"🎬 FPS设置: {args.fps}")
         
-        # 初始化分析器
-        analyzer = QwenVideoAnalyzer(api_key=api_key, fps=2.0)
+        # 创建分析器实例
+        analyzer = QwenVideoAnalyzer(fps=args.fps)
         
-        # 批量分析视频
-        results = analyzer.batch_analyze_videos(video_urls, output_dir="video_analysis_results")
+        # 批量分析所有视频
+        summary = analyzer.batch_analyze_videos(video_urls, str(output_dir))
         
         print("\n🎉 视频分析完成！")
-        print(f"📊 处理结果: 成功 {results['batch_summary']['successful_analyses']} 个，失败 {results['batch_summary']['failed_analyses']} 个")
+        print(f"📊 处理结果: 成功 {summary['batch_summary']['successful_analyses']} 个，失败 {summary['batch_summary']['failed_analyses']} 个")
         
     except Exception as e:
         print(f"❌ 批量分析过程中出错: {e}")

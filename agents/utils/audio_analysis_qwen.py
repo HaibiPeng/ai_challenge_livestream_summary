@@ -10,21 +10,23 @@ from http import HTTPStatus
 from dashscope.audio.asr import Transcription
 import json
 import os
-import re
-import time
+import sys
+import argparse
 import csv
+import time
 from datetime import datetime
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from pathlib import Path
 
 class QwenAudioTranscriber:
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: Optional[str] = None):
         """
         初始化阿里云Audio转录器
         
         Args:
             api_key: 阿里云API密钥，如果不提供则从环境变量DASHSCOPE_API_KEY获取
         """
+        self._load_env()
         if api_key:
             dashscope.api_key = api_key
         elif os.getenv('DASHSCOPE_API_KEY'):
@@ -33,6 +35,23 @@ class QwenAudioTranscriber:
             raise ValueError("请设置DASHSCOPE_API_KEY环境变量或提供api_key参数")
         
         self.model = "paraformer-8k-v2"
+    
+    def _load_env(self, env_path: str = ".env"):
+        try:
+            p = Path(env_path)
+            if p.exists():
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    s = line.strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    if "=" in s:
+                        k, v = s.split("=", 1)
+                        k = k.strip()
+                        v = v.strip()
+                        if k and v and k not in os.environ:
+                            os.environ[k] = v
+        except Exception:
+            pass
         
     def batch_transcribe_all(self, audio_urls: List[str]) -> Dict[str, Any]:
         """
@@ -89,19 +108,23 @@ class QwenAudioTranscriber:
     
 
 
-    def save_transcription_json(self, result: Dict[str, Any]) -> str:
+    def save_transcription_json(self, result: Dict[str, Any], output_dir: str = ".") -> str:
         """
         保存批量转录结果为JSON文件
         
         Args:
             result: 批量转录结果
+            output_dir: 输出目录路径
             
         Returns:
             保存的文件路径
         """
+        # 确保输出目录存在
+        os.makedirs(output_dir, exist_ok=True)
+        
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"batch_transcription_result_{timestamp}.json"
-        filepath = os.path.join(os.getcwd(), filename)
+        filename = f"batch_transcription_result.json"
+        filepath = os.path.join(output_dir, filename)
         
         # 创建完整的结果数据
         output_data = {
@@ -164,7 +187,56 @@ oss_files = []
 
 def main():
     """主函数 - 批量处理音频文件"""
+    # 解析命令行参数
+    parser = argparse.ArgumentParser(description='阿里云通义千问Audio模型批量音频转录脚本')
+    parser.add_argument('--csv_file', '-c', 
+                       default='csv_files/export_urls_audio.csv',
+                       help='音频URL的CSV文件路径 (默认: csv_files/export_urls_audio.csv)')
+    parser.add_argument('--output_dir', '-o',
+                       default='transcription_results',
+                       help='转录结果输出目录 (默认: transcription_results)')
+    parser.add_argument('--project_dir', '-p',
+                       default='.',
+                       help='项目根目录路径 (默认: 当前目录)')
+    
+    args = parser.parse_args()
+    
+    # 处理路径 - 支持相对路径和绝对路径
+    project_dir = Path(args.project_dir).resolve()
+    
+    # 如果CSV文件路径是相对路径，则相对于项目目录
+    if not Path(args.csv_file).is_absolute():
+        csv_file_path = project_dir / args.csv_file
+    else:
+        csv_file_path = Path(args.csv_file)
+    
+    # 如果输出目录是相对路径，则相对于项目目录
+    if not Path(args.output_dir).is_absolute():
+        output_dir = project_dir / args.output_dir
+    else:
+        output_dir = Path(args.output_dir)
+    
+    print(f"📁 项目目录: {project_dir}")
+    print(f"📂 CSV文件: {csv_file_path}")
+    print(f"📤 输出目录: {output_dir}")
+    print()
+    
     # 配置API密钥
+    # 加载.env到进程环境
+    try:
+        p = Path('.env')
+        if p.exists():
+            for line in p.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if not s or s.startswith('#'):
+                    continue
+                if '=' in s:
+                    k,v = s.split('=',1)
+                    k=k.strip(); v=v.strip()
+                    if k and v and k not in os.environ:
+                        os.environ[k]=v
+    except Exception:
+        pass
     api_key = os.getenv('DASHSCOPE_API_KEY')
     if not api_key:
         print("❌ 错误: 请设置环境变量 DASHSCOPE_API_KEY")
@@ -175,12 +247,12 @@ def main():
     
     # 从CSV文件读取音频URL
     print("📂 正在从CSV文件读取音频URL...")
-    audio_urls = load_audio_urls_from_csv("export_urls_audio.csv")
+    audio_urls = load_audio_urls_from_csv(str(csv_file_path))
     
     # 检查是否有音频文件需要处理
     if not audio_urls:
         print("⚠️  警告: 未能从CSV文件中读取到音频URL")
-        print("💡 请确保 export_urls.csv 文件存在且包含有效的音频URL")
+        print(f"💡 请确保 {csv_file_path} 文件存在且包含有效的音频URL")
         print("📝 CSV文件格式应为:")
         print("   object,url")
         print("   filename1,https://your-bucket.oss-cn-region.aliyuncs.com/audio1.mp3")
@@ -199,7 +271,7 @@ def main():
         result = transcriber.batch_transcribe_all(audio_urls)
         
         # 保存转录结果为JSON文件
-        json_file = transcriber.save_transcription_json(result)
+        json_file = transcriber.save_transcription_json(result, str(output_dir))
         
         print("\n" + "=" * 60)
         print("📊 批量转录统计:")

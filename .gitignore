@@ -1,2 +1,6 @@
-analysis/ai-challenge/*
-.DS_Store
+.qoder/*
+.claude/*
+.trae/*
+files/*
+agents/__pycache__/*
+.env
