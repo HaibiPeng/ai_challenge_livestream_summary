@@ -3,4 +3,5 @@
 .trae/*
 files/*
 agents/__pycache__/*
+agents/utils/__pycache__/*
 .env

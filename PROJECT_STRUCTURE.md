@@ -6,13 +6,15 @@
 .
 ├── .env                           # 环境变量配置文件
 ├── .gitignore                     # Git忽略文件配置
-├── README_Workflow.md             # 工作流使用指南（支持英文原生仅输出英文报告）
+├── README_Workflow.md             # 工作流使用指南
+├── PROJECT_STRUCTURE.md           # 当前文件，项目结构概览
 ├── requirements.txt               # 项目依赖文件
+├── run_summary.py                 # 报告生成执行脚本
 ├── run_video_analysis.py          # 视频分析工作流执行脚本
 ├── test_custom_prompt_agent.py    # 自定义Prompt Agent测试脚本
 ├── transcribe_audio.py            # 音频转录脚本
 ├── video_analysis_agent_prompt.md  # 视频分析Agent提示词（中文）
-└── video_analysis_agent_prompt_en.md  # 视频分析Agent提示词（英文）
+└── video_analysis_agent_prompt_en.md  # 视频分析Agent提示词
 ```
 
 ## 核心目录结构
@@ -30,22 +32,18 @@ agents/
 ├── agent_result.py                # 标准结果格式定义
 ├── report_templates.py            # 报告模板
 ├── custom_prompt_summary_agent.py # 报告生成Agent（统一使用）
-└── example_summary_usage.py       # 使用示例
-```
-
-### examples/ - 使用示例
-
-```
-examples/
-└── custom_prompt_summary_example.py  # 自定义Prompt报告生成示例
-```
-
-### video_analysis_results/ - 视频分析输出
-
-```
-video_analysis_results/
-├── <视频名称>_raw_response.txt     # 模型原始返回（不解析JSON）
-└── batch_analysis_report.csv       # 批量分析CSV报告
+├── example_summary_usage.py       # 使用示例
+└── utils/                         # Agent工具脚本
+    ├── __init__.py
+    ├── audio_analysis_qwen.py
+    ├── convert_ts_to_mp4.py
+    ├── download_transcription_results.py
+    ├── extract_audio.py
+    ├── extract_transcripts.py
+    ├── oss_uploader.py
+    ├── simple_downloader.py
+    ├── split_video.py
+    └── video_analysis_qwen.py
 ```
 
 ### summary_reports/ - 报告输出目录（按英文主题slug命名）
@@ -75,45 +73,25 @@ test_reports/
 
 ## 核心脚本文件
 
-### 音频处理相关
+### `agents/utils/` - 核心工具脚本
 
-- `transcribe_audio.py`          # 音频转录脚本
-- `extract_audio.py`             # 音频提取工具
-- `audio_analysis_qwen.py`        # 音频分析脚本
+- **音频处理相关**
 
-### 视频处理相关
+  - `extract_audio.py`: 音频提取工具
+  - `audio_analysis_qwen.py`: 音频分析脚本 (Qwen)
+- **视频处理相关**
 
-- `convert_ts_to_mp4.py`         # TS转MP4转换器
-- `split_video.py`              # 视频拆分工具
-- `video_analysis_qwen.py`       # 视频分析脚本
+  - `convert_ts_to_mp4.py`: TS转MP4转换器
+  - `split_video.py`: 视频拆分工具
+  - `video_analysis_qwen.py`: 视频分析脚本 (Qwen)
+- **下载和上传相关**
 
-### 下载和上传相关
+  - `simple_downloader.py`: M3U8视频下载器
+  - `oss_uploader.py`: OSS上传工具
+- **结果处理相关**
 
-- `simple_downloader.py`         # M3U8视频下载器
-- `oss_uploader.py`             # OSS上传工具
-
-### 结果处理相关
-
-- `extract_transcripts.py`      # 转录文本提取
-- `download_transcription_results.py`  # 下载转录结果
-
-## 新增功能模块
-
-### CustomPromptSummaryAgent
-
-- 文件: `agents/custom_prompt_summary_agent.py`
-- 功能: 支持用户自定义Prompt的报告生成Agent
-- 特点:
-  - 灵活的Prompt支持
-  - 多种预定义报告模板
-  - 多格式输出(JSON/Markdown/TXT)
-  - 易于扩展
-
-### 使用示例
-
-- 文件: `examples/custom_prompt_summary_example.py`
-- 功能: 展示如何使用CustomPromptSummaryAgent
-- 包含: 技术细节、业务价值、高管摘要、简洁版四种报告生成示例
+  - `extract_transcripts.py`: 转录文本提取
+  - `download_transcription_results.py`: 下载转录结果
 
 ## 项目特色
 
@@ -132,11 +110,3 @@ test_reports/
 - **FFmpeg**: 音视频编解码和处理
 - **AsyncIO**: 异步处理框架
 - **JSON**: 数据交换格式
-
-## 项目价值
-
-1. **功能增强**: 新增用户自定义Prompt支持，提升系统灵活性
-2. **架构优化**: 保持现有架构稳定性的同时增强了扩展性
-3. **技术前瞻**: 提供了LangGraph重构的技术路线图
-4. **文档完善**: 提供了完整的架构分析和使用指南
-5. **实用性强**: 生成了实际可用的转录结果和报告
